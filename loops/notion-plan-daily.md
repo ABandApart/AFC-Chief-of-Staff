@@ -38,7 +38,7 @@ Health check any time:
 
 ```
 uv run python -m agents.notion.plan_daily --dry-run
-psql -U barry_agent aiadaptive_cos -c "SELECT pi.day, count(DISTINCT pi.id) AS goals, sum(pi.count) AS units, count(pu.id) AS made, count(pi.goal_notion_page_id) FILTER (WHERE pu.unit IS NOT DISTINCT FROM 1 OR pu.id IS NULL) AS goal_rows FROM plan_items pi LEFT JOIN plan_units pu ON pu.plan_item_id = pi.id GROUP BY 1 ORDER BY 1"
+psql -U barry_agent aiadaptive_cos -c "SELECT pi.day, count(*) AS goals, sum(pi.count) AS units, sum((SELECT count(*) FROM plan_units pu WHERE pu.plan_item_id = pi.id)) AS made, count(pi.goal_notion_page_id) AS goal_rows FROM plan_items pi JOIN plans p ON p.id = pi.plan_id AND p.status = 'active' GROUP BY 1 ORDER BY 1"
 ```
 
 On a plan day after 06:00, today's row should show `made` equal to `units`, and a
