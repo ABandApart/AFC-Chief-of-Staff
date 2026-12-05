@@ -39,7 +39,8 @@ PLAN_SOURCE = "plan"
 FORMERLY_NEUTRAL = frozenset({"outreach_stale_signal", "inbound_lead"})
 
 DESCRIPTION = (
-    "Your to-do list. Edit Task, Due, Initiative, and Done here: your edits win. "
+    "Your to-do list. Edit Task, Due, Initiative, Done, and Dropped here: your edits win. "
+    "To remove a to-do, tick Dropped (trashing the row does the same). "
     "Discord's /initiative and the #tasks Done button change a row only where you "
     "haven't edited it since the last sync. A row you add here becomes a task within "
     "5 minutes. Source, Created, CoS id, Minutes, Planned for, and Context are written "
@@ -62,6 +63,7 @@ def properties(initiatives_data_source_id: str) -> dict[str, Any]:
         "Created": {"date": {}},
         "CoS id": {"number": {"format": "number"}},
         **PLAN_PROPERTIES,
+        **N11_PROPERTIES,
         **CARD_PROPERTIES,
     }
 
@@ -72,6 +74,14 @@ PLAN_PROPERTIES = {
     "Minutes": {"number": {"format": "number"}},
     "Planned for": {"date": {}},
     "Context": {"rich_text": {}},
+}
+
+
+# Added for discrete to-dos (N11). Dropped is Notion-owned, like Done: ticked, the
+# task is dropped. The Goal relation is the other side of Goals → Tasks, so the
+# Goals database creates it; `cli.notion_plan_setup` adds both.
+N11_PROPERTIES = {
+    "Dropped": {"checkbox": {}},
 }
 
 
@@ -120,7 +130,11 @@ def projection(task: dict[str, Any], *, done: bool) -> dict[str, Any]:
     `task` carries `id`, `title`, `source_type`, `due_date`, `created_at`, and
     `initiative_page_id` (None when unassigned or the initiative left Notion).
     """
-    return {**field_props(pg_values(task, done=done), OWNED), **fact_props(task)}
+    props = {**field_props(pg_values(task, done=done), ROW_FIELDS), **fact_props(task)}
+    if task.get("goal_page_id"):
+        # Set once, on the new row; never rewritten, so the operator can relink (N11).
+        props["Goal"] = {"relation": [{"id": task["goal_page_id"]}]}
+    return props
 
 
 # --- the per-field merge (N-S17) -------------------------------------------------------
@@ -128,8 +142,12 @@ def projection(task: dict[str, Any], *, done: bool) -> dict[str, Any]:
 # Fields Notion owns. Each is merged on its own against the value both sides last
 # agreed on (`notion_sync.synced_fields`). Source, Created, and CoS id stay
 # CoS-written facts.
-OWNED = ("title", "due", "initiative", "done")
-PROPERTY = {"title": "Task", "due": "Due", "initiative": "Initiative", "done": "Done"}
+OWNED = ("title", "due", "initiative", "done", "dropped")
+# The owned fields a new row is written with. Dropped is left out: a new row is
+# never dropped, and the column may not exist before `cli.notion_plan_setup` runs.
+ROW_FIELDS = ("title", "due", "initiative", "done")
+PROPERTY = {"title": "Task", "due": "Due", "initiative": "Initiative", "done": "Done",
+            "dropped": "Dropped"}
 
 
 def owned_fields(task: dict[str, Any]) -> tuple[str, ...]:
@@ -150,7 +168,8 @@ def pg_values(task: dict[str, Any], *, done: bool) -> dict[str, Any]:
     return {"title": title_for(task),
             "due": (due.date() if isinstance(due, datetime) else due).isoformat() if due else None,
             "initiative": [page] if page else [],
-            "done": done}
+            "done": done,
+            "dropped": task.get("status") == "dropped"}
 
 
 def notion_values(page: dict[str, Any]) -> dict[str, Any]:
@@ -161,7 +180,8 @@ def notion_values(page: dict[str, Any]) -> dict[str, Any]:
     due = ((props.get("Due") or {}).get("date") or {}).get("start")
     rel = [r["id"] for r in (props.get("Initiative") or {}).get("relation") or []]
     return {"title": title, "due": due[:10] if due else None, "initiative": rel,
-            "done": bool((props.get("Done") or {}).get("checkbox"))}
+            "done": bool((props.get("Done") or {}).get("checkbox")),
+            "dropped": bool((props.get("Dropped") or {}).get("checkbox"))}
 
 
 def merge_field(pg: Any, notion: Any, agreed: Any, *, has_agreed: bool) -> str:
@@ -190,6 +210,8 @@ def field_props(values: dict[str, Any], fields: tuple[str, ...] | list[str]) -> 
             out["Due"] = {"date": {"start": v} if v else None}
         elif f == "initiative":
             out["Initiative"] = {"relation": [{"id": i} for i in v]}
+        elif f == "dropped":
+            out["Dropped"] = {"checkbox": bool(v)}
         else:
             out["Done"] = {"checkbox": bool(v)}
     return out

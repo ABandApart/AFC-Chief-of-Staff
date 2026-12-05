@@ -1,26 +1,31 @@
-"""The daily plan: each weekday's tasks, carry-forward, dashboard, and summary
-(`PRD-notion-integration.md` N7, N-S18).
+"""The daily plan: each weekday's goals and tasks, carry-forward, dashboard, and
+summary (`PRD-notion-integration.md` N7, N-S18; N11, N-S22).
 
     uv run python -m agents.notion.plan_daily             # one run (the loop, Mon–Fri 06:00)
     uv run python -m agents.notion.plan_daily --dry-run   # print what it would do
 
 A plan comes from `cli.notion_plan_import`. On a plan day, each run:
 
-1. **Carries forward** every open plan task due before today. A standing item (the
-   block that repeats every day) closes as `skipped`, with its follow-up, because
-   today's copy replaces it (N-D14). Any other item's due date moves to today. A
-   task whose Due the operator moved to a later date in Notion isn't due before
-   today, so it's left alone.
-2. **Creates today's tasks** through `task_tinder.create_plan_task`. Their
-   follow-ups have no deadline (N-D15). The To-Do sync pushes them to Notion
-   within 5 minutes; this job writes no To-Do rows itself.
-3. **Posts the summary** to #tasks (N-D16) and under "Daily plan" on today's
+1. **Carries forward** every open plan task due before today, unit by unit. A
+   standing item's unit (the block that repeats every day) closes as `skipped`,
+   with its follow-up, because today's copy replaces it (N-D14). Any other unit's
+   due date moves to today, keeping its Goal. A task whose Due the operator moved
+   to a later date in Notion isn't due before today, so it's left alone, and a
+   `dropped` task is never carried.
+2. **Creates today's Goal rows** in the Notion Goals database (N11), one per plan
+   line, if `cli.notion_plan_setup` has made that database.
+3. **Creates today's tasks** through `task_tinder.create_plan_task`: one per unit,
+   so a line with Count 20 makes 20 tasks titled "… (3 of 20)". Their follow-ups
+   have no deadline (N-D15). The To-Do sync pushes them to Notion within 5
+   minutes, linked to their Goal; this job writes no To-Do rows itself.
+4. **Posts the summary** to #tasks (N-D16) and under "Daily plan" on today's
    Briefing page (N9 I6), only on the run that created today's tasks, so a re-run
    doesn't post twice. The #tasks post stops once `tasks_posts` is in
    `DISCORD_SURFACES_OFF` (I7).
-4. **Updates the dashboard.** It adds the "📋 Daily plan" heading and view to the
-   quarter's dashboard page if they're missing, then sets the view's Due filter to
-   the last five plan days, ending today.
+5. **Updates the dashboard and the Today page.** It adds the "📋 Daily plan"
+   heading and view to the quarter's dashboard page if they're missing, then sets
+   the view's Due filter to the last five plan days, ending today. It points the
+   Today page's Goals and To-dos views at today (N11).
 
 On a day with no plan items (a weekend, an OFF day, or no active plan) it does
 nothing. Every non-dry run writes one `agent_runs` row (`agents/notion/ledger.py`).
@@ -38,8 +43,9 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from agents._lib import kr_metrics
-from agents.notion import briefing_page, dashboard_page
+from agents.notion import briefing_page, dashboard_page, plan_import
 from agents.notion import dashboard_schema as dash
+from agents.notion import goals_schema as goals
 from agents.notion import todo_schema as todo
 
 logger = logging.getLogger(__name__)
@@ -58,30 +64,48 @@ _ACTIVE = "JOIN plans p ON p.id = pi.plan_id AND p.status = 'active'"
 
 _DAYS_SQL = f"SELECT DISTINCT pi.day FROM plan_items pi {_ACTIVE} WHERE pi.day <= %s ORDER BY 1"
 
+# One unit's minutes: the line's total ÷ Count, rounded, at least 1 (N11).
+_UNIT_MIN = "GREATEST(1, round(pi.minutes::numeric / pi.count))::int"
+_UNITS = ("JOIN plan_units pu ON pu.task_id = t.id "
+          "JOIN plan_items pi ON pi.id = pu.plan_item_id")
+
 _CARRY_SQL = f"""
     SELECT t.id, pi.standing FROM tasks t
-    JOIN plan_items pi ON pi.task_id = t.id {_ACTIVE}
+    {_UNITS} {_ACTIVE}
     WHERE t.status = 'open' AND t.due_date < %s
 """
 
 _TODAY_ITEMS_SQL = f"""
-    SELECT pi.id, pi.title, pi.okr_initiative_id, pi.context
+    SELECT pi.id, pi.title, pi.okr_initiative_id, pi.context, pi.count, pi.minutes,
+           pi.standing, pi.position, pi.goal_notion_page_id,
+           i.notion_page_id AS initiative_page_id,
+           ARRAY(SELECT pu.unit FROM plan_units pu WHERE pu.plan_item_id = pi.id) AS made
     FROM plan_items pi {_ACTIVE}
-    WHERE pi.day = %s AND pi.task_id IS NULL
+    LEFT JOIN okr_initiatives i ON i.id = pi.okr_initiative_id AND i.archived_at IS NULL
+    WHERE pi.day = %s
     ORDER BY pi.position
 """
 
 _PRIOR_SQL = f"""
-    SELECT count(*), count(*) FILTER (WHERE t.status = 'completed'),
-           coalesce(sum(pi.minutes), 0),
-           coalesce(sum(pi.minutes) FILTER (WHERE t.status = 'completed'), 0)
-    FROM plan_items pi {_ACTIVE} JOIN tasks t ON t.id = pi.task_id
-    WHERE pi.day = %s
+    WITH u AS (
+        SELECT pi.id, pi.count, t.status, {_UNIT_MIN} AS m
+        FROM plan_items pi {_ACTIVE}
+        JOIN plan_units pu ON pu.plan_item_id = pi.id JOIN tasks t ON t.id = pu.task_id
+        WHERE pi.day = %s),
+    g AS (SELECT id, count, count(*) FILTER (WHERE status = 'completed') AS done
+          FROM u GROUP BY id, count)
+    SELECT (SELECT count(*) FROM u), (SELECT count(*) FROM u WHERE status = 'completed'),
+           (SELECT coalesce(sum(m), 0) FROM u),
+           (SELECT coalesce(sum(m) FILTER (WHERE status = 'completed'), 0) FROM u),
+           (SELECT count(*) FROM g), (SELECT count(*) FROM g WHERE done >= count)
 """
 
 _TODAY_SQL = f"""
-    SELECT count(*), coalesce(sum(pi.minutes), 0), count(*) FILTER (WHERE pi.cut_first)
-    FROM plan_items pi {_ACTIVE} JOIN tasks t ON t.id = pi.task_id
+    SELECT count(*), coalesce(sum({_UNIT_MIN}), 0),
+           count(DISTINCT pi.id) FILTER (WHERE pi.cut_first),
+           (SELECT count(*) FROM plan_items g JOIN plans gp ON gp.id = g.plan_id
+            AND gp.status = 'active' WHERE g.day = %s)
+    FROM tasks t {_UNITS} {_ACTIVE}
     WHERE t.status = 'open' AND t.due_date = %s
 """
 
@@ -115,6 +139,8 @@ class Prior:
     done: int
     minutes: int
     minutes_done: int
+    goals: int = 0
+    goals_met: int = 0
 
 
 @dataclass
@@ -122,18 +148,21 @@ class Today:
     tasks: int
     minutes: int
     cut_first: int
+    goals: int = 0
 
 
 def summary(today: date, now: Today, prior: date | None, before: Prior | None,
             carried: int, link: str | None) -> str:
-    """The #tasks post: the prior plan day, today, and the dashboard link."""
+    """The #tasks post: the prior plan day, today, and the dashboard link. Tasks are
+    units and goals are plan lines (N11); a goal is met when all its units are done."""
     lines = []
     if prior and before and before.total:
-        lines.append(f"{_label(prior)}: {before.done} of {before.total} done · "
+        lines.append(f"{_label(prior)}: {before.done} of {_n(before.total, 'task')} done · "
+                     f"{before.goals_met} of {_n(before.goals, 'goal')} met · "
                      f"{before.minutes_done} of {before.minutes} min · "
                      f"{carried} carried to today")
-    line = (f"Today, {_label(today)}: {_n(now.tasks, 'task')} · {now.minutes} min "
-            f"(budget {BUDGET_MIN})")
+    line = (f"Today, {_label(today)}: {_n(now.goals, 'goal')} · {_n(now.tasks, 'task')} · "
+            f"{now.minutes} min (budget {BUDGET_MIN})")
     if now.cut_first:
         line += f" · {now.cut_first} marked {CUT_MARK}"
     lines.append(line)
@@ -143,13 +172,21 @@ def summary(today: date, now: Today, prior: date | None, before: Prior | None,
 
 
 def view_filter(prop_ids: dict[str, str], start: date, end: date) -> dict[str, Any]:
-    """Plan rows due in [start, end]."""
+    """Task rows due in [start, end], from any source, without dropped rows or Task
+    Tinder cards (N11: a to-do added by hand or by voice shows too)."""
     due = prop_ids.get("Due", "Due")
     return {"and": [
-        {"property": prop_ids.get("Source", "Source"), "select": {"equals": PLAN_SOURCE}},
+        {"property": prop_ids.get("CoS id", "CoS id"), "number": {"is_not_empty": True}},
+        {"property": prop_ids.get("Dropped", "Dropped"), "checkbox": {"equals": False}},
         {"property": due, "date": {"on_or_after": start.isoformat()}},
         {"property": due, "date": {"on_or_before": end.isoformat()}},
     ]}
+
+
+def units_to_make(item: dict[str, Any]) -> list[int]:
+    """The unit numbers this item still needs, in order (pure)."""
+    made = set(item.get("made") or [])
+    return [u for u in range(1, (item.get("count") or 1) + 1) if u not in made]
 
 
 def page_url(page_id: str) -> str:
@@ -193,7 +230,7 @@ def todays_items(conn: Any, today: date) -> list[dict[str, Any]]:
 
 
 def stats(conn: Any, today: date, prior: date | None) -> tuple[Today, Prior | None]:
-    now = Today(*conn.execute(_TODAY_SQL, (today,)).fetchone())
+    now = Today(*conn.execute(_TODAY_SQL, (today, today)).fetchone())
     before = Prior(*conn.execute(_PRIOR_SQL, (prior,)).fetchone()) if prior else None
     return now, before
 
@@ -243,7 +280,7 @@ def ensure_section(client: Any, *, page_id: str, attention_id: str, todo_source:
         client.update_view(view_id, {"filter": flt})
     saved = client.retrieve_view(view_id)
     if not saved.get("filter"):
-        say(f"WARN  view {VIEW_NAME!r} has no filter; set Source = plan and Due "
+        say(f"WARN  view {VIEW_NAME!r} has no filter; set CoS id not empty, Dropped off, and Due "
             f"{start} to {end} on it by hand")
     return view_id
 
@@ -265,6 +302,60 @@ def dashboard(client: Any, connection: Any, today: date, days: list[date], say: 
     return f"dashboard view set to {start} to {end}"
 
 
+# --- Notion: Goals and the Today page (N11) -----------------------------------------------------
+
+
+def _schema_id(conn: Any, key: str) -> str | None:
+    row = conn.execute("SELECT notion_page_id FROM notion_sync WHERE entity_table = "
+                       "'notion_schema' AND entity_id = %s", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def ensure_goals(client: Any, connection: Any, today: date, items: list[dict[str, Any]],
+                 say: Any) -> str:
+    """Create a Goal row for each of today's items that has none, and record it on
+    the item. Returns a short report. Without a Goals database it does nothing."""
+    with connection() as conn:
+        database_id = _schema_id(conn, goals.SCHEMA_KEY)
+    if not database_id:
+        return "no Goals database yet (run cli.notion_plan_setup); goals not made"
+    sources = client.retrieve_database(database_id).get("data_sources") or []
+    if not sources:
+        raise RuntimeError("the Goals database has no data source")
+    made = 0
+    for item in items:
+        if item.get("goal_notion_page_id"):
+            continue
+        page = client.create_page({"type": "data_source_id", "data_source_id": sources[0]["id"]},
+                                  goals.goal_props(item, today))
+        with connection() as conn:
+            conn.execute("UPDATE plan_items SET goal_notion_page_id = %s "
+                         "WHERE id = %s AND goal_notion_page_id IS NULL", (page["id"], item["id"]))
+        item["goal_notion_page_id"] = page["id"]
+        made += 1
+    return f"{made} goal(s) created"
+
+
+def point_today(client: Any, connection: Any, today: date, say: Any) -> str:
+    """Set the Today page's Goals and To-dos views to `today`. Exact dates, set each
+    plan morning: the views API takes no relative "today" (N11, Risks)."""
+    with connection() as conn:
+        goals_view = _schema_id(conn, goals.GOALS_VIEW_KEY)
+        tasks_view = _schema_id(conn, goals.TASKS_VIEW_KEY)
+        goals_db = _schema_id(conn, goals.SCHEMA_KEY)
+        todo_source = _todo_source(client, conn) if tasks_view else None
+    if not goals_view or not tasks_view or not goals_db:
+        return "no Today page yet (run cli.notion_plan_setup)"
+    goals_source = (client.retrieve_database(goals_db).get("data_sources") or [{}])[0].get("id")
+    gids = {n: p.get("id", n) for n, p in
+            (client.retrieve_data_source(goals_source).get("properties") or {}).items()}
+    tids = {n: p.get("id", n) for n, p in
+            (client.retrieve_data_source(todo_source).get("properties") or {}).items()}
+    client.update_view(goals_view, {"filter": goals.goals_filter(gids, today)})
+    client.update_view(tasks_view, {"filter": goals.tasks_filter(tids, today)})
+    return f"Today page set to {today}"
+
+
 # --- one run ------------------------------------------------------------------------------------
 
 
@@ -281,11 +372,15 @@ def run_once(client: Any, *, connection: Any, create: Any, today: date, post: An
             return f"OK    {today}: not a plan day; nothing to do"
         moved, skipped = carry_forward(conn, today)
         items = todays_items(conn, today)
+    goal_report = ensure_goals(client, connection, today, items, say)
     created = 0
     for i in items:
-        if create(plan_item_id=i["id"], title=i["title"], owner=owner, due_date=today,
-                  okr_initiative_id=i["okr_initiative_id"], description=i["context"]):
-            created += 1
+        count = i.get("count") or 1
+        for unit in units_to_make(i):
+            if create(plan_item_id=i["id"], title=plan_import.unit_title(i["title"], unit, count),
+                      owner=owner, due_date=today, okr_initiative_id=i["okr_initiative_id"],
+                      description=i["context"], unit=unit):
+                created += 1
     prior = prior_day(days, today)
     with connection() as conn:
         now, before = stats(conn, today, prior)
@@ -308,9 +403,10 @@ def run_once(client: Any, *, connection: Any, create: Any, today: date, post: An
             tasks = "posted to #tasks" if post(text) else "post to #tasks FAILED"
         posted = f"{posted}, {tasks}" if posted else tasks
     view = dashboard(client, connection, today, days, say)
-    return (f"OK    {today}: {created} task(s) created, {moved} carried forward, "
-            f"{skipped} standing task(s) skipped; {now.tasks} open today "
-            f"({now.minutes} min); summary {posted}; {view}")
+    page = point_today(client, connection, today, say)
+    return (f"OK    {today}: {goal_report}; {created} task(s) created, {moved} carried "
+            f"forward, {skipped} standing task(s) skipped; {now.tasks} open today "
+            f"({now.minutes} min); summary {posted}; {view}; {page}")
 
 
 def _post(text: str) -> bool:
@@ -348,7 +444,10 @@ def main() -> int:
             print(f"PLAN  carry forward {len(carry) - standing} task(s); "
                   f"skip {standing} standing task(s)")
             for i in items:
-                print(f"PLAN  create {i['title'][:70]!r}")
+                todo_units = units_to_make(i)
+                if todo_units:
+                    print(f"PLAN  goal {i['title'][:60]!r}: create {len(todo_units)} of "
+                          f"{i.get('count') or 1} task(s)")
             start, end = window(days, today)
             print(f"PLAN  dashboard view: Due {start} to {end}; prior plan day "
                   f"{prior_day(days, today)}")

@@ -4,13 +4,15 @@ schedule: "*/5 * * * *"
 trigger_kind: scheduled
 enabled: true
 command: uv run python -m agents.notion.todo_sync
-description: Sync tasks with the Notion To-Do database, where Notion owns Task, Due, Initiative, and Done, and import rows added there (PRD-notion-integration.md N3, N-S17).
+description: Sync tasks with the Notion To-Do database, where Notion owns Task, Due, Initiative, Done, and Dropped, and import rows added there (PRD-notion-integration.md N3, N-S17, N11).
 ---
 
 # Notion To-Do sync (N3)
 
 Runs `agents/notion/todo_sync.py` every 5 minutes. **Notion is the source of
-truth for each row's Task, Due, Initiative, and Done** (N-S17). Each cycle merges
+truth for each row's Task, Due, Initiative, Done, and Dropped** (N-S17, N11). A
+row trashed or deleted in Notion drops its task instead of being recreated
+(N-D35); restoring it from the trash reopens the task. Each cycle merges
 those fields one by one against the value both sides last agreed on: a Notion edit
 is copied into Postgres and never overwritten, and a Discord change reaches Notion
 only where Notion didn't change that field. The CoS writes Source, Created, and

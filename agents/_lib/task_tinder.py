@@ -257,16 +257,20 @@ def create_operator_task(*, title: str, owner: str, due_date: Any, okr_initiativ
 
 
 def create_plan_task(*, plan_item_id: int, title: str, owner: str, due_date: Any,
-                     okr_initiative_id: int | None, description: str | None) -> int | None:
-    """Create the follow-up and task for one daily-plan item (N7) and link the item
-    to it, in one transaction. The follow-up has no deadline, so plan tasks don't
-    count toward Follow-ups closed on time (N-D15). Returns the task id, or None if
-    the item already has a task (a second run the same day). It lives here so this
-    module stays the only writer of `tasks` rows."""
+                     okr_initiative_id: int | None, description: str | None,
+                     unit: int = 1) -> int | None:
+    """Create the follow-up and task for one unit of a daily-plan item (N7, N11) and
+    link it through `plan_units`, in one transaction. The follow-up has no deadline,
+    so plan tasks don't count toward Follow-ups closed on time (N-D15). Returns the
+    task id, or None if that unit already has a task (a second run the same day).
+    It lives here so this module stays the only writer of `tasks` rows."""
     with db.connection() as conn, conn.transaction(), conn.cursor() as cur:
-        cur.execute("SELECT task_id FROM plan_items WHERE id = %s FOR UPDATE", (plan_item_id,))
-        row = cur.fetchone()
-        if row is None or row[0] is not None:
+        cur.execute("SELECT id FROM plan_items WHERE id = %s FOR UPDATE", (plan_item_id,))
+        if cur.fetchone() is None:
+            return None
+        cur.execute("SELECT 1 FROM plan_units WHERE plan_item_id = %s AND unit = %s",
+                    (plan_item_id, unit))
+        if cur.fetchone() is not None:
             return None
         cur.execute(
             "INSERT INTO follow_ups (owner, action, status, escalation_level) "
@@ -278,7 +282,8 @@ def create_plan_task(*, plan_item_id: int, title: str, owner: str, due_date: Any
             "VALUES (%s, %s, %s, 'open', %s, %s, %s) RETURNING id",
             (title, description, owner, follow_up_id, okr_initiative_id, due_date))
         task_id = cur.fetchone()[0]
-        cur.execute("UPDATE plan_items SET task_id = %s WHERE id = %s", (task_id, plan_item_id))
+        cur.execute("INSERT INTO plan_units (plan_item_id, unit, task_id) VALUES (%s, %s, %s)",
+                    (plan_item_id, unit, task_id))
     return task_id
 
 

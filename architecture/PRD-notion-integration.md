@@ -3,7 +3,7 @@
 <doc:meta>
   <doc:theme>Notion as the operator's planning and writing surface; Postgres keeps everything the agents compute</doc:theme>
   <doc:owner>Barry Baldwin</doc:owner>
-  <doc:status>DRAFT rev 2, 2026-10-16 — revised to the operator's vision of 2026-10-16 (initiatives tier, Notion master OKR document, to-do push, writing workflow, build order). N1 BUILT 2026-10-16 (branch `notion-integration`) and verified live 2026-10-28 (`cli.notion_check` PASS). N2 setup RUN live 2026-10-28 with the Q4 seed; N2 OKR pull BUILT and LIVE 2026-10-28 (`agents/notion/okr_pull.py`, migration 0033 applied; merged to `main` and loop `notion-okr-pull` enabled, first scheduled run 16:30). N3 BUILT 2026-10-28 (migration 0034 applied), merged to `main` and loop `notion-todo-sync` enabled 2026-10-28; smoke test passed 2026-10-29. **N1, N2, and N3 complete.** N4 BUILT 2026-10-29 (branch `notion-integration`; migration 0035 applied; loop `notion-dashboard-push` shipped disabled), not yet deployed. N4 deployed 2026-11-10 (merged to `main` @ `f41eaf9`, loop enabled). N5–N6 not started. Rev 2.2, 2026-11-11: N7 (daily plan) specified, accepted (N-S18), BUILT, set up live, and merged to `main` 2026-11-11 (migration 0037 applied; 145 plan items imported; loop `notion-plan-daily` enabled, first run Mon Nov 16 06:00). Rev 2.5, 2026-11-17: N10 (OKR pages and browser research) specified, accepted (N-S21), and BUILT on branch `notion-n10`; the 26 OKR narratives are drafted in Notion. Rev 2.4, 2026-11-12: N9 (off Discord) specified, revised, accepted (N-S20), BUILT, set up in Notion, merged to `main`, and `notion-inputs-sync` enabled 2026-11-17 (no migration). Rev 2.3, 2026-11-12: N8 (outreach leads in Notion, and a wider intake) specified, accepted (N-S19), and BUILT, merged to `main`, and loops enabled 2026-11-12 (migrations 0038 and 0039 applied; Leads columns added; T03/T07 copy approved); it reverses containment for outreach targets and drops funding stage as an outreach criterion, by operator decision. Rev 2.1, 2026-10-28: N4 spec completed after review (metric registry, scoring, `okr_snapshots`, one-way relations, quarter rollover); N2 known gaps recorded. N-D8…N-D12 settled 2026-10-16; N-D13 (status thresholds) settled 2026-10-28.</doc:status>
+  <doc:status>Rev 2.6, 2026-12-05: N11 (discrete daily to-dos, goals, and voice access) specified and accepted with the defaults (N-S22). DRAFT rev 2, 2026-10-16 — revised to the operator's vision of 2026-10-16 (initiatives tier, Notion master OKR document, to-do push, writing workflow, build order). N1 BUILT 2026-10-16 (branch `notion-integration`) and verified live 2026-10-28 (`cli.notion_check` PASS). N2 setup RUN live 2026-10-28 with the Q4 seed; N2 OKR pull BUILT and LIVE 2026-10-28 (`agents/notion/okr_pull.py`, migration 0033 applied; merged to `main` and loop `notion-okr-pull` enabled, first scheduled run 16:30). N3 BUILT 2026-10-28 (migration 0034 applied), merged to `main` and loop `notion-todo-sync` enabled 2026-10-28; smoke test passed 2026-10-29. **N1, N2, and N3 complete.** N4 BUILT 2026-10-29 (branch `notion-integration`; migration 0035 applied; loop `notion-dashboard-push` shipped disabled), not yet deployed. N4 deployed 2026-11-10 (merged to `main` @ `f41eaf9`, loop enabled). N5–N6 not started. Rev 2.2, 2026-11-11: N7 (daily plan) specified, accepted (N-S18), BUILT, set up live, and merged to `main` 2026-11-11 (migration 0037 applied; 145 plan items imported; loop `notion-plan-daily` enabled, first run Mon Nov 16 06:00). Rev 2.5, 2026-11-17: N10 (OKR pages and browser research) specified, accepted (N-S21), and BUILT on branch `notion-n10`; the 26 OKR narratives are drafted in Notion. Rev 2.4, 2026-11-12: N9 (off Discord) specified, revised, accepted (N-S20), BUILT, set up in Notion, merged to `main`, and `notion-inputs-sync` enabled 2026-11-17 (no migration). Rev 2.3, 2026-11-12: N8 (outreach leads in Notion, and a wider intake) specified, accepted (N-S19), and BUILT, merged to `main`, and loops enabled 2026-11-12 (migrations 0038 and 0039 applied; Leads columns added; T03/T07 copy approved); it reverses containment for outreach targets and drops funding stage as an outreach criterion, by operator decision. Rev 2.1, 2026-10-28: N4 spec completed after review (metric registry, scoring, `okr_snapshots`, one-way relations, quarter rollover); N2 known gaps recorded. N-D8…N-D12 settled 2026-10-16; N-D13 (status thresholds) settled 2026-10-28.</doc:status>
   <doc:depends_on>`15-okrs-q4-2026.md`, `PRD-outcome-attribution.md`, `PRD-phase-4-discovery.md`, `PRD-tasktinder-refinements.md`, `80-telemetry-layer.md` (Higgins), `25-target-state.md` (B2, B3), `ADR-0001` (API boundary)</doc:depends_on>
   <doc:supersedes>rev 1 (2026-10-05), which kept Postgres as the system of record for KR definitions</doc:supersedes>
 </doc:meta>
@@ -22,6 +22,7 @@ Notion becomes the operator's surface for **planning** and **writing**:
 8. **Outreach leads (N8, rev 2.3).** Each outreach target is a row in the Leads database, with company background, stage, last contact, and its current message, refreshed each morning. The operator sets Status there, and starts a sequence by setting Start on.
 9. **Off Discord (N9, rev 2.4).** Task Tinder (as a Decision field in To-Do), Gate 0, re-scoring, outreach defers, outcomes, capture, feeds, the morning briefing, and alerts move to Notion. Only the #approvals gate (B2) stays on Discord.
 10. **OKR pages and browser research (N10, rev 2.5).** Every objective, KR, and initiative page carries a live Now callout and a narrative of its goal, steps, process, and metrics. The research agent can read LinkedIn and other login-walled pages through the operator's Chrome, within strict limits.
+11. **Discrete to-dos and voice (N11, rev 2.6).** Each plan line with a count becomes a goal plus one task per unit, so partial progress shows. A fixed Today page shows goals with live progress and today's tasks. Any Claude with the Notion connector can add, drop, and postpone to-dos by voice.
 
 **Build order (operator, 2026-10-16):** N1 foundation → N2 master OKR document → N3 Task Tinder updates → N4 dashboard → **N6 writing → N5 Tartt review**. Time-to-value decides the tail: writing is mostly setup and is usable in days. N7 (added 2026-11-11) is proposed ahead of N5 and N6, because the plan it serves starts Mon Nov 16. N8 (added 2026-11-12) follows N7, and N9 (added 2026-11-12) follows N8.
 
@@ -48,6 +49,7 @@ When N1–N7 are done:
 9. **Outreach leads:** by 06:30 each day, every outreach target is a Leads row whose fields match Postgres. A Status, Stage, Function state, or Start on set in Notion by 05:30 is in Postgres that morning. A ready candidate whose Start on is today is `in_sequence`, with its task in To-Do and its message in Leads. No gate requires a funding stage, and Gate 0 shows every verified discovery that passed its checks.
 10. **Off Discord:** every required operator step except a B2 approval can be done in Notion. A Decision set on a To-Do card row, or an Outcome, Capture, or Source row, reaches Postgres at the next morning's run. A Gate 0, re-score, Parked, or touch-defer change made in Leads or To-Do by 05:30 takes effect that morning. Each day's briefing is a Notion page by 06:05. An urgent alert reaches the operator's phone as a Notion mention.
 11. **OKR pages and browser research:** after each Monday push, every OKR page's Now callout matches the dashboard. The research agent uses LinkedIn on most firms it researches, never exceeds its daily LinkedIn limits, and stops at any checkpoint.
+12. **Discrete to-dos and voice:** by 06:05 each plan weekday, each of the day's plan lines is a Goal with Target = its count and that many open unit tasks, and the Today page shows them. Ticking a unit shows in the goal's progress at once. A to-do added, dropped, or postponed through Claude on the phone or a Mac is right in Notion within a minute and in Postgres within 5 minutes, and a dropped or trashed row stays gone.
 
 ## Architecture
 
@@ -998,6 +1000,136 @@ The research worker gains a browser, backed by the operator's Chrome on the Mac 
 
 ---
 
+## N11 — Discrete daily to-dos, goals, and voice access
+
+**Outcome:** S1.12. Added 2026-12-05 (rev 2.6). **Accepted 2026-12-05 with the recommended defaults (N-S22).** The operator chose database rows over page checklists.
+
+**Why.** Two asks from the operator, 2026-12-05:
+1. **Partial credit.** N7 turns each plan line into one task. "Warm connects: 20 with notes" and "Hold 2 calls" are each one checkbox, so 12 of 20 connects done reads the same as none. The operator wants each unit to be its own task they can tick, with the plan line kept as a goal or target above them.
+2. **Voice from any Claude.** The operator wants to add, remove, and postpone to-dos by voice from Claude on the phone, the laptop, and the Mac Mini.
+
+Three facts from the live system on 2026-12-05 shape the design:
+- **Fri Dec 4 had 66 open tasks and 2,515 minutes** against the 180-minute budget, 58 of them carried forward. Splitting goals into units adds rows, so the daily page must show progress per goal, not one long list.
+- **Remove doesn't work today.** `todo_sync` recreates a To-Do row deleted in Notion (N3). A voice "remove that" would undo itself within 5 minutes.
+- **The dashboard's Daily plan view filters on Source = plan.** A to-do added by hand or by voice for today doesn't appear in it.
+
+**Scope.**
+- **In:** a count per plan line; one task per unit; a Goals database whose progress Notion computes; a Dropped field; one "Today" page; the summary and dashboard view counting units; an instructions page and a `daily-todo` skill so any Claude with the Notion connector can read and change the list.
+- **Out:** any LLM call in the CoS; changes to KRs (plan tasks still record work, not outcomes, as in N7); per-unit names such as which person to connect with (the CoS doesn't know them; the operator can rename a unit row); a voice interface built by the CoS (voice is Claude's, through the operator's Notion connector); fixing the carry-forward backlog, which is a separate question about the plan's size.
+
+### Plan page format: the Count column
+
+- A day table, and the standing block's table, may have a **Count** column after **Min**. Blank means 1. Allowed values are 1 to 50.
+- **Min stays the line's total.** Each unit's minutes are Min ÷ Count, rounded to the nearest minute, at least 1. The Goal keeps the exact total, so day totals still match the heading (the N7 minutes check is unchanged).
+- **Ranges take the upper bound.** "Send 8 to 10 connection requests" is written with Count 10. The plan's author chooses; the importer doesn't read numbers from titles.
+- **The importer warns** (it doesn't fail) on a line with no Count whose title starts with "Hold N", or contains a number of 2 or more followed by a plural noun, so a countable line isn't left as one task by accident. The dry run lists these.
+- Plans without a Count column import exactly as in N7.
+
+### Schema (migration 0041)
+
+- **`plan_items`** gains `count SMALLINT NOT NULL DEFAULT 1 CHECK (count BETWEEN 1 AND 50)` and `goal_notion_page_id TEXT`.
+- **`plan_units`** (new): `id`, `plan_item_id` (FK), `unit SMALLINT`, `task_id` (FK to `tasks`, unique), `UNIQUE (plan_item_id, unit)`. Owned by `barry_agent`.
+- **Backfill:** each `plan_items` row with a `task_id` gets `plan_units` unit 1 for that task. `plan_items.task_id` stays for history and is no longer written. `verify_schema.sql` expects 43 tables.
+- **`tasks.status`** gains `dropped`, which needs no DDL. A dropped task's follow-up becomes `skipped`.
+
+### Goals database (new, under the Chief-of-Staff page)
+
+| Property | Type | Written by |
+|---|---|---|
+| Goal | title | CoS: the plan line's title, for example "Warm connects: 20 with notes" |
+| Day | date | CoS: the plan day |
+| Target | number | CoS: the count |
+| Tasks | relation, two-way with To-Do **Goal** | CoS, at creation |
+| Done | rollup: Tasks → Done, count checked | Notion |
+| Progress | formula: Done ÷ Target, shown as a bar | Notion |
+| Minutes | number | CoS: the line's total |
+| Initiative | relation to Initiatives | CoS |
+| Standing | checkbox | CoS |
+
+- Notion computes Done and Progress, so progress updates the moment a unit is ticked, with no sync delay.
+- `plan_daily` creates the day's Goal rows through the REST client before it creates the day's tasks, and stores each page id in `plan_items.goal_notion_page_id`. A re-run finds them and creates none.
+- A Goal row added by hand in Notion is allowed and shown, but the CoS doesn't import it.
+
+### To-Do database changes
+
+- **Goal** (relation, the other side of Goals → Tasks). The sync sets it when it creates a unit's row and never rewrites it, so the operator can relink or unlink a row.
+- **Dropped** (checkbox), **Notion-owned** like Done (N-S17). Ticked: the task becomes `dropped` within 5 minutes and leaves #tasks, the open to-do count, and carry-forward. Unticked again: the task is `open`.
+- **A row trashed in Notion counts as Dropped** (N-D35), instead of being recreated as N3 does today. The sync tells a trashed row from one that's missing by reading the page (`in_trash`).
+- **Unit titles:** "Warm connects: 20 with notes (3 of 20)" (N-D36). A count of 1 keeps the plain title.
+- **Unit minutes** go in Minutes; Planned for and Context are as in N7.
+
+### Loop `notion-plan-daily` changes
+
+1. **Carry forward** works per unit, with N7's rules: a standing goal's open units close as `skipped`; any other open unit moves to today and keeps its Goal link, so Monday shows "Hold 2 calls (2 of 2)" under Friday's goal. `dropped` tasks are never carried.
+2. **Create today's Goals**, then **create today's units**: `task_tinder.create_plan_task` gains a `unit` argument and is called once per unit. It still locks the item, so a second run creates nothing.
+3. **Summary** (Briefing page and #tasks) counts units and goals:
+   - `Fri Dec 4: 14 of 31 tasks done · 2 of 6 goals met · 120 of 220 min · 17 carried to today`
+   - `Today, Mon Dec 7: 5 goals · 28 tasks · 255 min (budget 180) · 1 marked 🔻`
+   A goal is met when Done ≥ Target. Minutes done is the sum of done units' minutes.
+4. **Dashboard view** filter changes from Source = plan to: CoS id is not empty, Dropped is unticked, and Due within the window. Hand-added and voice-added to-dos then appear.
+
+### The Today page (N-D34)
+
+One fixed page, "📋 Today", under the Chief-of-Staff page, created by `cli.notion_plan_setup`. Its URL never changes, which is what voice and the skill point at.
+- **Goals view:** Goals where Day is today, sorted by plan position. Shows Goal, Progress, Done, and Target.
+- **To-dos view:** To-Do rows where CoS id is not empty, Dropped is unticked, and Due is today; grouped by Goal (rows with no goal last); Done rows sink to the bottom.
+- **History** is a third view: Goals grouped by Day, newest first.
+- The old "Daily To-Dos" page (the external routine's, one child page from Nov 16) is archived.
+
+### Voice and every Claude surface
+
+- **Instructions page:** "Daily To-Do: instructions for Claude", under the Chief-of-Staff page, in the style of N6's Claude instructions. It names the To-Do and Goals data sources and gives the rules:
+  - **Read today:** To-Do rows with Due today, Dropped unticked, grouped by Goal; then Goals with their progress.
+  - **Add:** a new To-Do row with Task and Due (today unless the operator names a day). Link a Goal only if the operator names one. Never set Source, CoS id, or Card id.
+  - **Remove:** tick Dropped. Never delete a row.
+  - **Postpone:** set Due to the day named, or the next weekday if none is named. Don't touch Planned for.
+  - **Done:** tick Done. For "I made 3 of the connects", tick the three lowest-numbered open units of that goal.
+  - **Confirm** each change back in one short sentence, naming the task and its new date.
+- **Skill:** a `daily-todo` skill in the context repo (`/Users/Shared/AI Adaptive/skills/daily-todo/`) that carries the same rules and the page's URL.
+  - **claude.ai (web, desktop app, phone):** the Notion connector is connected once for the account; the skill is uploaded under Settings > Capabilities > Skills, which covers all three.
+  - **Claude Code on each Mac** (this one and the Mac Mini): the Notion MCP server added to the user config, and the skill linked into `~/.claude/skills/`.
+- **Voice mode** on the phone must be able to call the Notion connector. This is unverified on 2026-12-05 and is checked first (see Verification). If it can't, the fallback is dictation into a normal chat, which uses the same connector and skill.
+
+### Rollout
+
+The current plan runs to Fri Dec 11, so N11 can serve its last week at most.
+1. **barry-admin:** build on branch `notion-n11`; tests and ruff pass.
+2. **barry-admin, through the connector, with the operator's OK:** add a Count column to the standing block and to the Dec 7–11 day tables of the 4-week plan page.
+3. **barry-agent:** apply migration 0041; run `cli.notion_plan_setup` (Goals database, To-Do columns, Today page, view filter); re-import with `--from 2026-12-07`, which replaces only items with no task yet.
+4. **Operator:** upload the skill in claude.ai; barry-admin installs it in Claude Code on both Macs.
+5. If steps 1–3 miss Mon Dec 7 06:00, the loop runs on N7 behavior until the merge, and the next weekday picks up the counts.
+
+### Verification
+
+1. **Pure tests:**
+   - Import: the Count column, blank as 1, the standing block's counts, unit minutes and their rounding, the minutes check unchanged, the countable-title warning, and a plan with no Count column importing as in N7.
+   - Unit titles for count 1 and count 20.
+   - The summary's lines: goals met, units done, minutes done, plurals.
+   - The new view filter.
+2. **DB tests** (temp tables, as in N7):
+   - Migration backfill: each existing plan task becomes unit 1.
+   - A count-20 item creates 20 tasks once, across two runs.
+   - Carry-forward per unit: standing units skipped, others moved with their goal, dropped units left alone.
+   - Dropped from Notion sets `dropped` and the follow-up `skipped`; unticking reopens it; a trashed row becomes `dropped` and isn't recreated.
+3. **Runtime** (barry-agent, then the operator):
+   - The Dec 7 import dry run lists each day's goals, units, and minutes, and the totals match the page.
+   - At 06:05 the Today page shows the day's goals at 0 and their units; ticking 3 warm connects shows 3 / 20 at once.
+   - **Voice, from the phone, first:** "add buy stamps for today", "postpone warm connect 4 to tomorrow", and "drop the Field Note" each change the right row within a minute, and Postgres matches within 5 minutes.
+   - The same three commands from Claude Code on the Mac Mini.
+
+**Build notes (2026-12-05, branch `notion-n11`):**
+- **Migration 0041:** `plan_items.count` (CHECK 1–50) and `goal_notion_page_id`; `plan_units`, owned by `barry_agent`; backfill of each item with a task as unit 1. `verify_schema.sql` expects 43 tables. Applied twice to a copy of `aiadaptive_cos` on 2026-12-05: idempotent, 105 units backfilled from 105 plan tasks, owner `barry_agent`.
+- **Import:** `plan_import` reads `Task | Min | Count | Initiative`; `Plan.warnings` holds the countable-title notes, and the dry run prints them after the total. The report counts goals and tasks. `unit_title` makes "… (3 of 20)". Unit minutes are computed in SQL only (`GREATEST(1, round(minutes / count))`), so Python and Postgres can't round differently.
+- **Tasks:** `task_tinder.create_plan_task(…, unit=)` writes `plan_units` instead of `plan_items.task_id`, once per unit. `tasks_checklist.drop_task` and `undrop_task` are new; a dropped task's follow-up is `skipped`.
+- **Loop:** `plan_daily.ensure_goals` creates Goal rows before the tasks and reports "no Goals database yet" until setup has run, so the code can deploy before the Notion setup. `point_today` sets the Today views' filters.
+- **Deviation, Today views:** the views use exact dates that `plan_daily` sets each plan morning, the fallback in the Risks table, rather than a relative "today". The views API has no documented relative-date filter, and the dashboard view already works this way. On a weekend the page shows Friday.
+- **Deviation, view layout:** `cli.notion_plan_setup` creates the three views with sorts but can't set grouping or the Progress bar through the API; it prints a one-time manual step (group To-dos by Goal and History by Day).
+- **Sync:** `todo_sync` joins through `plan_units`, reads `dropped` tasks, merges Dropped like Done, and checks each mapped row the query didn't return (`GET /pages/{id}`): trashed, archived, or 404 drops the task. A new unit row carries its Goal relation; Dropped is never written on a new row, so the sync runs before the column exists. Against the database copy, every one of the 146 synced rows keeps its fact hash, so deploying rewrites no row, and the Dec 4 summary query reproduces the live Briefing (66 tasks, 2,515 min, 2 🔻).
+- **Tests:** 1,513 pass with `PLAN_TEST_DSN` set, including new DB tests for a count-20 line made once, carry-forward per unit with a dropped unit left alone, drop and undrop, and Goal rows made once with the Today views pointed at the day. Ruff: the 6 known errors only.
+- **Not built here:** the instructions page and the `daily-todo` skill (barry-admin, after setup), and the To-Do database description (still the N9 text; setup doesn't rewrite descriptions).
+
+---
+
 ## S2. Non-goals
 
 - **No outreach evidence or correspondence in Notion.** No evidence, sent or received messages, dossiers, or discoveries. *Amended by N8 (operator, 2026-11-12): outreach targets' company and contact details and their current templated message are in Leads, and outreach and inbound to-dos use real titles.*
@@ -1035,11 +1167,12 @@ The research worker gains a browser, backed by the operator's Chrome on the Mac 
 | N-S12 | `/todo` posts a Task Tinder card. It doesn't skip acceptance, because a new to-do may not be a priority yet (N-D10). |
 | N-S19 | **Outreach leads in Notion, and a wider intake (N8, operator 2026-11-12).** Outreach targets are mirrored to Leads daily; the operator sets Status, Start on, Stage, and Function state there; Start on starts a sequence. Funding stage is not an outreach criterion, S2 is size fit, and Gate 0 shows verified rows without proposed scores. Reverses containment for outreach targets (S1.7, S2) and N-S11. Accepted with the defaults below: N-D17 yes, N-D18 no deadline, N-D19 all rows, N-D20 enable after V6 if the operator accepts it, N-D21 T03/T07 (copy approved 2026-11-12), N-D22 the R3 points. |
 | N-S20 | **Off Discord (N9, operator 2026-11-12).** Task Tinder decisions are a Decision field on To-Do card rows (no Inbox database); Gate 0, re-score, Parked, and touch defers are in Leads and To-Do; Outcomes, Capture, Sources, and Briefings are Notion databases; urgent alerts are comment mentions. All N9 syncs run daily. #approvals stays on Discord. Accepted with the defaults below. |
+| N-S22 | **Discrete daily to-dos and voice (N11, operator 2026-12-05).** Plan lines carry a Count; each unit is its own To-Do row under a Goal row whose progress Notion computes; Dropped is Notion-owned and a trashed row counts as dropped (amends N3's recreate rule); one fixed Today page; voice through the operator's connector and the `daily-todo` skill. Accepted with the defaults below. |
 | N-S21 | **OKR pages and browser research (N10, operator 2026-11-17).** The OKR pages get live Now callouts and Claude-drafted narratives the operator owns; the research agent reads pages, LinkedIn included, through the operator's Chrome within N-D31's limits. Accepted with the defaults below. |
 
 ### Open
 
-None (2026-11-17).
+None (2026-12-05).
 
 ### Accepted defaults, for reference
 
@@ -1074,6 +1207,16 @@ None (2026-11-17).
 | N-D31 | Accept the LinkedIn terms risk, with these limits? LinkedIn's User Agreement prohibits automated access, so the CoS research profile's LinkedIn account could be restricted. | **Yes, with the limits in Part B:** 25 loads a day, 3 per firm, human pacing, read-only, and a stop at any checkpoint. Use an account the operator can afford to have restricted. |
 | N-D32 | Does LinkedIn evidence count toward R0.5's two independent domains? | **At most one of the two.** A firm verified on LinkedIn alone isn't verified. |
 
+**N11 (N-S22, 2026-12-05):**
+
+| # | Question | Accepted default |
+|---|---|---|
+| N-D33 | How does a plan line say how many units it has? | **An optional Count column** after Min. The importer never reads counts from titles; it only warns when a title looks countable. A regex over titles would split "Hold 2 calls (include holiday coffees)" right but misread "Day 14 close-the-loop" and "Post 6". |
+| N-D34 | One fixed Today page, or a new page per day? | **One fixed page** whose views follow today. Its URL never changes, which is what voice and the skill need. A History view covers past days. |
+| N-D35 | Should a row trashed in Notion count as Dropped instead of being recreated (N3)? | **Yes.** A voice assistant will sometimes delete instead of ticking Dropped; recreating the row would undo the operator's intent. Restoring from trash reopens it. |
+| N-D36 | Unit titles? | **"<line> (3 of 20)"**, so each row reads on its own in #tasks and search. The operator can rename a unit, for example to a person's name. |
+| N-D37 | Do units count toward the dashboard's Open to-dos figure? | **Yes, each unit counts.** It's the honest size of the list. The Daily plan summary reports goals alongside. |
+
 ## Risks and verify-before-build
 
 | Risk | Mitigation |
@@ -1084,6 +1227,9 @@ None (2026-11-17).
 | A relation "limit 1" setting might not be settable through the API. | Set it by hand in the master databases. `okr_pull` also rejects pages with more than one KR. |
 | Rate limits (about 3 requests/second). | Hash-skip unchanged pages. Weekly volume is small: about 40 dashboard writes, 70 Tartt pages, and a handful of to-dos. |
 | The views API can't change a view's filter (`PATCH /v1/views/{id}`), or a Notion relative-date filter can't express "the last five plan days". | Verify before N7. Fallback: the view filters on Source = plan and Due on or before today, sorted newest first, with no lower bound. |
+| Splitting goals into units floods #tasks or the To-Do list (N11). A count-20 standing goal adds 20 rows every weekday. | The Today page groups by goal; standing units close as `skipped` each morning, so they don't pile up. If the #tasks checklist is still on, it hits its per-message cap and says so (`tasks_checklist`). |
+| Phone voice mode can't call the Notion connector (N11). | Checked first in Verification. Fallback: dictation into a normal chat, same connector and skill. |
+| A Notion view filter can't express "today" through the API (N11). | Verify before build. Fallback: `plan_daily` sets exact dates on the Today views each morning, as it already does for the dashboard view; on weekends the page shows Friday. |
 | A future plan page drifts from the import format. | The importer fails with a list of what it couldn't read, rather than importing part of the plan. Its dry run checks the totals against the page. |
 | The external routine keeps writing to the dashboard until cutover. | Until it's turned off, it must edit only its own blocks and never replace the page's content: a full rewrite would recreate the 20 blocks and views the weekly push updates by id, and could delete the three inline databases. It must also not add rows to the To-Do database, where each row becomes a task (N-S17). |
 | Outreach contact data is copied to Notion, a third-party service (reverses the B3 posture for this data). | Operator decision 2026-11-12. Only the fields in the N8 table go. A GDPR erasure is handled by hand on both sides. |

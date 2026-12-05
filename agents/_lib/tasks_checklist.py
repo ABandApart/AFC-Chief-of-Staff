@@ -121,6 +121,41 @@ def reopen_task(task_id: int) -> int | None:
     return None if row is None else row[0]
 
 
+def drop_task(task_id: int) -> int | None:
+    """Idempotently drop an open or skipped task (N11: Dropped ticked in Notion, or its
+    row trashed), and skip its open follow-up. Returns the id, or None if it was
+    neither open nor skipped. A dropped task leaves the checklist, the open to-do
+    count, and the daily plan's carry-forward."""
+    with db.connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "WITH t AS (UPDATE tasks SET status = 'dropped' "
+            "           WHERE id = %s AND status IN ('open', 'skipped') "
+            "           RETURNING id, follow_up_id), "
+            "f AS (UPDATE follow_ups SET status = 'skipped' "
+            "      WHERE id IN (SELECT follow_up_id FROM t) AND status = 'open') "
+            "SELECT id FROM t",
+            (task_id,),
+        )
+        row = cur.fetchone()
+    return None if row is None else row[0]
+
+
+def undrop_task(task_id: int) -> int | None:
+    """Idempotently reopen a dropped task (Dropped unticked, or its row restored from
+    the trash), and its follow-up. Returns the id, or None if it was not dropped."""
+    with db.connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "WITH t AS (UPDATE tasks SET status = 'open' "
+            "           WHERE id = %s AND status = 'dropped' RETURNING id, follow_up_id), "
+            "f AS (UPDATE follow_ups SET status = 'open' "
+            "      WHERE id IN (SELECT follow_up_id FROM t) AND status = 'skipped') "
+            "SELECT id FROM t",
+            (task_id,),
+        )
+        row = cur.fetchone()
+    return None if row is None else row[0]
+
+
 # --- pure formatting (unit-tested; the cog wraps these in Components-v2) -------
 
 def is_done(row: dict[str, Any]) -> bool:

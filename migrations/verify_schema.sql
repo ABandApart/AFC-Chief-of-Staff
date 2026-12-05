@@ -3,7 +3,7 @@
 -- =============================================================================
 -- Run via:  psql "$DB_URL" -f migrations/verify_schema.sql
 -- Or paste into Supabase SQL Editor.
--- Expects 42 tables and 2 extensions. Reports FAIL lines if anything missing.
+-- Expects 43 tables and 2 extensions. Reports FAIL lines if anything missing.
 -- (Baseline 0001 was 18 with `facts`; 0006 dropped `facts`, and 0003/0005/0007
 -- added `capture_messages` + `playbook_publications` + `channel_state`
 -- → 18 - 1 + 3 = 20; 0009 added `tool_invocations` → 21; 0013 added the six
@@ -12,7 +12,7 @@
 -- 0029 added `outreach_hypotheses`, `outreach_segments`, `outreach_sourcing_runs`
 -- → 34; 0030 added `clients` → 35; 0032 added `notion_sync` → 36; 0033 added
 -- `okr_objectives`, `okr_key_results`, `okr_initiatives` → 39; 0035 added
--- `okr_snapshots` → 40; 0037 added `plans`, `plan_items` → 42. 0017 was never used; 0028 belongs to the
+-- `okr_snapshots` → 40; 0037 added `plans`, `plan_items` → 42; 0041 added `plan_units` → 43. 0017 was never used; 0028 belongs to the
 -- unmerged Phase 10 branch.)
 -- =============================================================================
 
@@ -24,7 +24,7 @@ SELECT
 FROM pg_extension;
 
 \echo
-\echo '=== Expected tables (42) ==='
+\echo '=== Expected tables (43) ==='
 WITH expected(name) AS (VALUES
     ('agent_runs'),
     ('approval_queue'),
@@ -61,6 +61,7 @@ WITH expected(name) AS (VALUES
     ('outreach_watch_signals'),
     ('people'),
     ('plan_items'),
+    ('plan_units'),
     ('plans'),
     ('playbook_publications'),
     ('prospects'),
@@ -283,7 +284,7 @@ SELECT
 SELECT t AS table_name,
        CASE WHEN (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = t AND relkind = 'r') = 'barry_agent'
             THEN 'OK' ELSE 'FAIL missing or not owned by barry_agent — apply migration 0037' END AS status
-FROM (VALUES ('plans'), ('plan_items')) AS v(t);
+FROM (VALUES ('plans'), ('plan_items'), ('plan_units')) AS v(t);
 
 \echo
 \echo '=== Outreach leads (migration 0038) ==='

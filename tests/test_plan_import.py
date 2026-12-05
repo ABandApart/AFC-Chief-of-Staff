@@ -152,8 +152,10 @@ def test_initiatives_and_context(plan):
 
 def test_report_totals(plan):
     lines = pi.report(plan)
-    assert lines[-1] == "Total: 19 days, 145 tasks, 4,570 min"
+    assert "Total: 19 days, 145 goals, 145 tasks, 4,570 min" in lines  # no Count column
     assert "Thu Nov 26: OFF" in lines
+    assert all(w.startswith("WARN  ") for w in lines[lines.index(
+        "Total: 19 days, 145 goals, 145 tasks, 4,570 min") + 1:])
 
 
 @pytest.mark.parametrize("cell,expected", [
@@ -231,3 +233,52 @@ def test_read_blocks_flattens_tables():
             cells = [[{"plain_text": "Task"}], [{"plain_text": "Min"}]]
             return [{"type": "table_row", "table_row": {"cells": cells}}]
     assert pi.read_blocks(Fake(), "page") == [("h3", "Mon Nov 16"), ("table", [["Task", "Min"]])]
+
+
+# --- N11: the Count column -------------------------------------------------------------
+
+
+def _counted(rows):
+    return [("p", "Window: Mon Nov 16 to Sun Dec 13, 2026"), ("h3", "Mon Nov 16 (90 min)"),
+            ("table", [["Task", "Min", "Count", "Initiative", "Context"], *rows])]
+
+
+def test_count_column_splits_a_line_into_units():
+    plan = pi.parse("p", _counted([["Warm connects: 20 with notes", "30", "20", "Outreach", ""],
+                                   ["Hold 2 calls", "60", "", "Outreach", "c"]]), INITIATIVES)
+    assert plan.errors == []
+    connects, calls = plan.days[date(2026, 11, 16)]
+    assert (connects.count, connects.minutes) == (20, 30)  # Min stays the line's total
+    assert calls.count == 1 and calls.context == "c"
+    assert plan.warnings == ["Mon Nov 16, row 2 ('Hold 2 calls'): no Count, but the title "
+                             "names a number; it stays one task"]
+    assert "Mon Nov 16:  2 goals,  21 tasks,   90 min" in pi.report(plan)
+
+
+@pytest.mark.parametrize("count", ["0", "51", "two", "2.5"])
+def test_a_bad_count_is_an_error(count):
+    plan = pi.parse("p", _counted([["A", "90", count, "Outreach", ""]]), INITIATIVES)
+    assert f"Count {count!r} is not a whole number from 1 to 50" in plan.errors[0]
+
+
+def test_header_with_count_in_the_wrong_place_is_an_error():
+    bad = [("p", "Window: Mon Nov 16 to Sun Dec 13, 2026"), ("h3", "Mon Nov 16"),
+           ("table", [["Task", "Count", "Min", "Initiative"], ["A", "2", "10", "Outreach"]])]
+    assert "Task | Min | Count | Initiative" in pi.parse("p", bad, INITIATIVES).errors[0]
+
+
+@pytest.mark.parametrize("title,countable", [
+    ("Hold 2 calls", True),
+    ("Warm connects: 20 with notes", True),
+    ("Send 8 to 10 connection requests", True),
+    ("Publish Post 6", False),
+    ("Send the Day 14 close-the-loop message", False),
+    ("Hand-raiser #2: deliver the tool", False),
+])
+def test_looks_countable(title, countable):
+    assert pi.looks_countable(title) is countable
+
+
+def test_unit_titles():
+    assert pi.unit_title("Hold 2 calls", 1, 2) == "Hold 2 calls (1 of 2)"
+    assert pi.unit_title("Publish Post 6", 1, 1) == "Publish Post 6"

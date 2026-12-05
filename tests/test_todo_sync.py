@@ -1,12 +1,12 @@
-"""Tests for the Notion To-Do sync (N3, N-S17): projection, neutral titles, the
-per-field merge (Notion wins), the per-task plan, imports, and one cycle against a
-fake Notion and a fake connection."""
+"""Tests for the Notion To-Do sync (N3, N-S17, N11): projection, neutral titles, the
+per-field merge (Notion wins), Dropped and trashed rows, the per-task plan, imports,
+and one cycle against a fake Notion and a fake connection."""
 
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
 
-from agents._lib.notion_client import content_hash
+from agents._lib.notion_client import NotionError, content_hash
 from agents.notion import todo_schema as todo
 from agents.notion import todo_sync as ts
 
@@ -21,12 +21,13 @@ def task(tid=1, *, status="open", source="discovery", title="Write about Git-kni
 
 
 def page(pid, done=False, *, title="Write about Git-knife", due="2026-11-15",
-         initiative=(), cos_id=None):
+         initiative=(), cos_id=None, dropped=False):
     return {"id": pid, "properties": {
         "Task": {"type": "title", "title": [{"plain_text": title}]},
         "Due": {"type": "date", "date": {"start": due} if due else None},
         "Initiative": {"type": "relation", "relation": [{"id": i} for i in initiative]},
         "Done": {"type": "checkbox", "checkbox": done},
+        "Dropped": {"type": "checkbox", "checkbox": dropped},
         "CoS id": {"type": "number", "number": cos_id}}}
 
 
@@ -87,7 +88,15 @@ def test_every_source_merges_its_title():
 def test_notion_values_reads_every_owned_field():
     nv = todo.notion_values(page("p", True, title="Ship it", due="2026-12-01T09:00:00",
                                  initiative=["i-1"]))
-    assert nv == {"title": "Ship it", "due": "2026-12-01", "initiative": ["i-1"], "done": True}
+    assert nv == {"title": "Ship it", "due": "2026-12-01", "initiative": ["i-1"], "done": True,
+                  "dropped": False}
+
+
+def test_a_new_row_links_its_goal_and_never_sets_dropped():
+    props = todo.projection({**task(), "goal_page_id": "goal-1"}, done=False)
+    assert props["Goal"] == {"relation": [{"id": "goal-1"}]}
+    assert "Dropped" not in props  # the column may not exist before plan setup
+    assert "Goal" not in todo.projection(task(), done=False)
 
 
 # --- plan ----------------------------------------------------------------------------
@@ -176,6 +185,47 @@ def test_plan_replaces_a_neutral_title_instead_of_pulling_it():
 
 def test_plan_recreates_a_row_deleted_in_notion():
     assert _plan(_synced(task(page="gone")), None).write == "create"
+
+
+def test_plan_drops_a_task_whose_row_was_trashed():
+    t = _synced(task(page="gone"))
+    [step] = ts.plan([t], {}, INITS, trashed={"gone"})
+    assert step.write == "skip" and step.pulls == {"dropped": True}
+    assert step.agreed["dropped"] is True  # so a restored, unticked row reopens it
+
+
+def test_plan_leaves_a_dropped_task_without_a_row_alone():
+    t = _synced({**task(page="gone"), "status": "dropped"})
+    [step] = ts.plan([t], {}, INITS)
+    assert step.write == "skip" and step.pulls == {} and step.props == {}
+
+
+def test_plan_takes_dropped_from_notion_both_ways():
+    t = _synced(task(page="p1"))
+    assert _plan(t, page("p1", dropped=True)).pulls == {"dropped": True}
+    gone = {**t, "status": "dropped", "synced_fields": {**t["synced_fields"], "dropped": True}}
+    assert _plan(gone, page("p1")).pulls == {"dropped": False}  # restored or unticked
+
+
+def test_missing_and_trashed_pages():
+    tasks = [task(1, page="live"), task(2, page="trash"), task(3, page="deleted"),
+             {**task(4, page="old"), "status": "dropped"}, task(5)]
+    assert ts.missing_pages(tasks, {"live": page("live")}) == ["trash", "deleted"]
+
+    class Client:
+        def request(self, method, path):
+            if path.endswith("deleted"):
+                raise NotionError("gone", status=404)
+            if path.endswith("broken"):
+                raise NotionError("server", status=500)
+            return {"in_trash": path.endswith("trash")}
+    assert ts.trashed_pages(Client(), ["trash", "deleted", "moved"]) == {"trash", "deleted"}
+    try:
+        ts.trashed_pages(Client(), ["broken"])
+    except NotionError:
+        pass
+    else:
+        raise AssertionError("a 500 must not count as trashed")
 
 
 def test_plan_rewrites_changed_facts_only():
@@ -286,3 +336,16 @@ def test_run_once_merges_imports_and_records():
     assert [p[1] for p in upserts] == ["1", "2", "3", "4", "60"]
     assert "1 rows created, 0 updated, 2 field(s) taken from Notion" in out
     assert "1 row(s) imported as tasks, 1 blank row(s) waiting for a title" in out
+
+
+def test_run_once_drops_a_trashed_row_instead_of_recreating_it():
+    tasks = [_synced(task(1, page="trash"))]
+
+    class Notion(FakeNotion):
+        def request(self, method, path):
+            return {"in_trash": True}
+    notion, dropped = Notion({}), []
+    out = ts.run_once(notion, connection=lambda: FakeConn(tasks, []), complete=None,
+                      reopen=None, create=None, drop=dropped.append, undrop=None)
+    assert dropped == [1] and notion.writes == []
+    assert "0 rows created" in out

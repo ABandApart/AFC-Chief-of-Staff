@@ -4,21 +4,26 @@ schedule: "0 6 * * 1-5"
 trigger_kind: scheduled
 enabled: true
 command: uv run python -m agents.notion.plan_daily
-description: Carry forward unfinished plan tasks, create today's, set the dashboard's Daily plan view, and post the #tasks summary (PRD-notion-integration.md N7).
+description: Carry forward unfinished plan tasks, create today's goals and unit tasks, set the dashboard's Daily plan view and the Today page, and post the #tasks summary (PRD-notion-integration.md N7, N11).
 ---
 
-# Notion daily plan (N7)
+# Notion daily plan (N7, N11)
 
 Runs `agents/notion/plan_daily.py` at 06:00 Monday to Friday. On a day of the
 active plan (imported with `cli.notion_plan_import`), each run:
 
 1. closes unfinished standing tasks from earlier days as `skipped` and moves every
-   other unfinished plan task's due date to today;
-2. creates today's plan tasks, which the `notion-todo-sync` loop pushes to the
-   To-Do database within 5 minutes;
-3. posts a 3-line summary to #tasks on the run that created today's tasks;
-4. adds the "📋 Daily plan" view to the quarter's dashboard if it's missing and
-   sets its Due window to the last five plan days.
+   other unfinished plan task's due date to today, unit by unit (dropped tasks
+   stay where they are);
+2. creates a Goal row in Notion for each of today's plan lines (N11);
+3. creates today's plan tasks, one per unit of each line's Count, which the
+   `notion-todo-sync` loop pushes to the To-Do database, linked to their Goal,
+   within 5 minutes;
+4. posts a 3-line summary to #tasks and the Briefing page on the run that created
+   today's tasks;
+5. adds the "📋 Daily plan" view to the quarter's dashboard if it's missing and
+   sets its Due window to the last five plan days, and points the 📋 Today page's
+   Goals and To-dos views at today.
 
 On any other day it does nothing. A re-run the same day creates nothing, carries
 nothing, and doesn't post again.
@@ -33,7 +38,8 @@ Health check any time:
 
 ```
 uv run python -m agents.notion.plan_daily --dry-run
-psql -U barry_agent aiadaptive_cos -c "SELECT day, count(*), count(task_id) FROM plan_items GROUP BY 1 ORDER BY 1"
+psql -U barry_agent aiadaptive_cos -c "SELECT pi.day, count(DISTINCT pi.id) AS goals, sum(pi.count) AS units, count(pu.id) AS made, count(pi.goal_notion_page_id) FILTER (WHERE pu.unit IS NOT DISTINCT FROM 1 OR pu.id IS NULL) AS goal_rows FROM plan_items pi LEFT JOIN plan_units pu ON pu.plan_item_id = pi.id GROUP BY 1 ORDER BY 1"
 ```
 
-On a plan day after 06:00, today's row should show every item with a task.
+On a plan day after 06:00, today's row should show `made` equal to `units`, and a
+Goal row for every goal once the Goals database exists.

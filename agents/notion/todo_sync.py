@@ -4,9 +4,9 @@
     uv run python -m agents.notion.todo_sync --dry-run   # print the plan; write nothing
 
 **Notion is the source of truth for a row's content** (N-S17): Task, Due,
-Initiative, and Done. Each cycle, for every open, completed, or skipped task
-(`skipped` is a daily-plan task the plan replaced, N7; it shows as not Done, and
-ticking it in Notion completes it):
+Initiative, Done, and Dropped (N11). Each cycle, for every open, completed,
+skipped, or dropped task (`skipped` is a daily-plan task the plan replaced, N7; it
+shows as not Done, and ticking it in Notion completes it):
 
 1. **Merge.** Each of those fields is compared, on its own, between Postgres,
    Notion, and the value both last agreed on (`notion_sync.synced_fields`). An
@@ -14,10 +14,14 @@ ticking it in Notion completes it):
    (`/initiative`, the #tasks Done button) reaches Notion only if that field
    wasn't edited in Notion since the last sync (`todo_schema.merge_field`). A
    Done change from Notion completes or reopens the task, and its follow-up,
-   through the same functions the #tasks checklist uses.
-2. **Write.** Only the fields Discord won are written, plus Source, Created, and
-   CoS id when they changed. A task with no row, or whose row was deleted in
-   Notion, gets a new row.
+   through the same functions the #tasks checklist uses. A Dropped change drops
+   or reopens it (`tasks_checklist.drop_task`, `undrop_task`).
+2. **Trash.** A row trashed or deleted in Notion counts as Dropped (N-D35): its
+   task is dropped and the row isn't recreated. Restoring the row from the trash
+   reopens it on the next cycle.
+3. **Write.** Only the fields Discord won are written, plus Source, Created, and
+   CoS id when they changed. A task that never had a row gets one; a new
+   daily-plan unit's row is linked to its Goal (N11).
 
 A pulled Initiative must name one initiative the OKR pull knows; otherwise that
 field is held (left alone on both sides) until it does. A blank Notion title is
@@ -53,13 +57,16 @@ _TASKS_SQL = """
            t.okr_initiative_id, t.source_candidate_id IS NULL AS imported,
            CASE WHEN i.archived_at IS NULL THEN i.notion_page_id END AS initiative_page_id,
            ns.notion_page_id, ns.content_hash, ns.synced_done, ns.synced_fields,
-           pi.day AS planned_for, pi.minutes AS plan_minutes, pi.context AS plan_context
+           pi.day AS planned_for, pi.context AS plan_context,
+           GREATEST(1, round(pi.minutes::numeric / pi.count))::int AS plan_minutes,
+           pi.goal_notion_page_id AS goal_page_id
     FROM tasks t
     LEFT JOIN task_candidates tc ON tc.id = t.source_candidate_id
-    LEFT JOIN plan_items pi ON pi.task_id = t.id
+    LEFT JOIN plan_units pu ON pu.task_id = t.id
+    LEFT JOIN plan_items pi ON pi.id = pu.plan_item_id
     LEFT JOIN okr_initiatives i ON i.id = t.okr_initiative_id
     LEFT JOIN notion_sync ns ON ns.entity_table = %s AND ns.entity_id = t.id::text
-    WHERE t.status IN ('open', 'completed', 'skipped')
+    WHERE t.status IN ('open', 'completed', 'skipped', 'dropped')
     ORDER BY t.id
 """
 
@@ -95,14 +102,27 @@ def _hold(name: str, value: Any, initiatives: dict[str, int]) -> bool:
 
 
 def plan(tasks: list[dict[str, Any]], pages: dict[str, dict[str, Any]],
-         initiatives: dict[str, int]) -> list[Step]:
-    """Decide each task's per-field merge and row write (pure)."""
+         initiatives: dict[str, int], trashed: set[str] | frozenset[str] = frozenset()
+         ) -> list[Step]:
+    """Decide each task's per-field merge and row write (pure). `trashed` holds the
+    page ids of mapped rows that are in Notion's trash or deleted (N-D35)."""
     steps = []
     for t in tasks:
         page = pages.get(t["notion_page_id"]) if t["notion_page_id"] else None
         pv = todo.pg_values(t, done=t["status"] == "completed")
         facts = todo.fact_props(t)
         digest = content_hash(facts)
+        if page is None and t["notion_page_id"] and (
+                t["status"] == "dropped" or t["notion_page_id"] in trashed):
+            # Trashed or deleted in Notion: drop the task and leave the row gone. The
+            # agreed Dropped is True, so a restored row (unticked) reopens it.
+            step = Step(t["id"], "skip", t["notion_page_id"], {}, t["content_hash"] or digest,
+                        {**_agreed(t), "dropped": True})
+            if t["status"] != "dropped":
+                step.decisions["dropped"] = "pull"
+                step.pulls["dropped"] = True
+            steps.append(step)
+            continue
         if page is None:
             steps.append(Step(t["id"], "create", None, todo.projection(t, done=pv["done"]),
                               digest, pv))
@@ -151,6 +171,29 @@ def _pages(client: Any, database_id: str) -> tuple[dict[str, dict[str, Any]], st
         raise RuntimeError("the To-Do database has no data source")
     return {p["id"]: p for p in client.iter_query(sources[0]["id"])
             if not p.get("in_trash") and not p.get("archived")}, sources[0]["id"]
+
+
+def missing_pages(tasks: list[dict[str, Any]], pages: dict[str, dict[str, Any]]) -> list[str]:
+    """Mapped rows the query didn't return, for tasks that aren't dropped (pure)."""
+    return [t["notion_page_id"] for t in tasks if t["notion_page_id"]
+            and t["notion_page_id"] not in pages and t["status"] != "dropped"]
+
+
+def trashed_pages(client: Any, page_ids: list[str]) -> set[str]:
+    """Which of these rows are in the trash, archived, or deleted (N-D35). A row the
+    API can't find (404) was deleted for good, which counts the same."""
+    out = set()
+    for pid in page_ids:
+        try:
+            page = client.request("GET", f"/pages/{pid}")
+        except NotionError as e:
+            if e.status == 404:
+                out.add(pid)
+                continue
+            raise
+        if page.get("in_trash") or page.get("archived"):
+            out.add(pid)
+    return out
 
 
 def _load(connection: Any, client: Any) -> tuple[list[dict[str, Any]], dict, str, dict]:
@@ -226,16 +269,22 @@ def task_initiative(task: dict[str, Any]) -> list[str]:
 
 
 def run_once(client: Any, *, connection: Any, complete: Any, reopen: Any, create: Any,
-             owner: str = DEFAULT_OWNER) -> str:
-    """One sync cycle. `connection` is `db.connection`; `complete` and `reopen`
-    are the checklist's guarded writes (they also move the follow-up); `create` is
-    `task_tinder.create_operator_task`, for rows added in Notion."""
+             drop: Any = None, undrop: Any = None, owner: str = DEFAULT_OWNER) -> str:
+    """One sync cycle. `connection` is `db.connection`; `complete`, `reopen`, `drop`,
+    and `undrop` are the checklist's guarded writes (they also move the follow-up);
+    `create` is `task_tinder.create_operator_task`, for rows added in Notion."""
+    if drop is None or undrop is None:
+        from agents._lib import tasks_checklist
+        drop, undrop = drop or tasks_checklist.drop_task, undrop or tasks_checklist.undrop_task
     tasks, pages, data_source_id, initiatives = _load(connection, client)
+    trashed = trashed_pages(client, missing_pages(tasks, pages))
     counts = {"pulled": 0, "created": 0, "updated": 0, "held": 0, "imported": 0}
-    for step in plan(tasks, pages, initiatives):
+    for step in plan(tasks, pages, initiatives, trashed):
         for name, value in step.pulls.items():
             if name == "done":
                 (complete if value else reopen)(step.task_id)
+            elif name == "dropped":
+                (drop if value else undrop)(step.task_id)
             else:
                 if name == "initiative":
                     value = initiatives[value[0]] if value else None
@@ -288,7 +337,8 @@ def main() -> int:
         client = NotionClient.from_keychain()
         if args.dry_run:
             tasks, pages, _, initiatives = _load(db.connection, client)
-            for step in plan(tasks, pages, initiatives):
+            trashed = trashed_pages(client, missing_pages(tasks, pages))
+            for step in plan(tasks, pages, initiatives, trashed):
                 merged = ", ".join(f"{k} {v}" for k, v in step.decisions.items()
                                    if v != "agree") or "all agree"
                 print(f"task #{step.task_id}: {merged}; row {step.write}")
@@ -300,7 +350,9 @@ def main() -> int:
             print(run_once(client, connection=db.connection,
                            complete=tasks_checklist.complete_task,
                            reopen=tasks_checklist.reopen_task,
-                           create=task_tinder.create_operator_task))
+                           create=task_tinder.create_operator_task,
+                           drop=tasks_checklist.drop_task,
+                           undrop=tasks_checklist.undrop_task))
     except (RuntimeError, NotionError) as e:
         print(f"FAIL  {e}")
         return 1
